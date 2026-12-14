@@ -30,6 +30,17 @@ want, but two situations came up during bootstrap:
   uses (`IN_PLACE`, `SAFE_FOR_TEMPLATES`, XHTML parsing, or a hook that removes nodes), and it
   only sanitizes text from our own OpenAPI document. So `dependency-check-suppressions.xml`
   suppresses them **until 2026-11-28**, for that exact DOMPurify version only.
+- *Note (2026-12-14): the DOMPurify suppression is replaced by an override.* It expired on
+  2026-11-28 and the gate failed again, now also with CVE-2026-144292 and CVE-2026-140391. The
+  `swagger-ui` 5.36.0 webjar bundles DOMPurify 3.4.17, so `pom.xml` overrides the webjar through
+  a `swagger-ui.version` property and a `<dependencyManagement>` entry (Boot does not manage it),
+  and the suppression is deleted. springdoc 3.3.0 would bring 5.36.0 itself, but it targets
+  Boot 4.2 and swagger-core 3.0, a larger upgrade than a security fix should carry.
+  The jar swap alone breaks the UI: springdoc builds asset paths from the version it was
+  released with (`springdoc.swagger-ui.version=5.32.14` in its own `springdoc.config.properties`),
+  so `swagger-ui-bundle.js` returned 404. `application.properties` therefore sets
+  `springdoc.swagger-ui.version=@swagger-ui.version@`, filled in from `pom.xml` by Boot's resource
+  filtering. `OpenApiDocsTests` checks that the UI's assets resolve from the overridden webjar.
 
 ## Alternatives considered
 
@@ -44,7 +55,7 @@ want, but two situations came up during bootstrap:
 - Overrides are debt: Boot no longer guarantees that this Tomcat version was tested with it.
   **Remove the `tomcat.version` override as soon as a Boot release manages Tomcat ≥ 11.0.25.**
 - Revisit the google-java-format pin when Spotless is upgraded.
-- **Drop the DOMPurify suppression as soon as a springdoc or `swagger-ui` release bundles
-  DOMPurify ≥ 3.4.17.** If none exists when it expires, the gate fails again and the risk is
-  re-reviewed. Phase 2 Step 9 also limits Swagger UI to the `dev` profile.
+- **Remove the `swagger-ui.version` override once we move to a springdoc release that brings a
+  webjar with DOMPurify ≥ 3.4.17** (3.3.0 or later, with the Boot 4.2 upgrade). Phase 2 Step 9
+  also limits Swagger UI to the `dev` profile.
 - Builds are reproducible: the same commit resolves the same tool versions.

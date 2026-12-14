@@ -30,6 +30,11 @@
 
 		<!-- springdoc 3.x is the line built for Spring Boot 4 (3.1.x targets Boot 4.1). -->
 		<springdoc.version>3.1.1</springdoc.version>
+		<!-- Security override: springdoc 3.1.1 brings the swagger-ui 5.32.14 webjar, which bundles
+		     DOMPurify 3.4.13 (CVE-2026-116803, CVE-2026-116804, CVE-2026-144292 and others, CVSS 10).
+		     5.36.0 bundles DOMPurify 3.4.17. springdoc 3.3.0 ships it but targets Boot 4.2 (ADR-0004).
+		     Remove once the springdoc line for our Boot version brings a fixed webjar. -->
+		<swagger-ui.version>5.36.0</swagger-ui.version>
 
 		<!-- Not managed by Boot; Spring Security's Argon2 encoder needs it at runtime (ADR-0013). -->
 		<bouncycastle.version>1.86</bouncycastle.version>
@@ -136,6 +141,17 @@
 			<scope>test</scope>
 		</dependency>
 	</dependencies>
+
+	<dependencyManagement>
+		<dependencies>
+			<!-- Boot does not manage this webjar, so the override needs an explicit entry. -->
+			<dependency>
+				<groupId>org.webjars</groupId>
+				<artifactId>swagger-ui</artifactId>
+				<version>${swagger-ui.version}</version>
+			</dependency>
+		</dependencies>
+	</dependencyManagement>
 
 	<build>
 		<plugins>

@@ -29,4 +29,12 @@ class OpenApiDocsTests {
     // springdoc redirects the configured path to the bundled UI's index page.
     assertThat(mvc.get().uri("/swagger-ui")).hasStatus3xxRedirection();
   }
+
+  @Test
+  void servesSwaggerUiAssetsFromTheOverriddenWebjar() {
+    // The swagger-ui webjar is overridden in pom.xml (ADR-0004). springdoc resolves asset paths
+    // from the webjar on the classpath, so a version mismatch would show up here as a 404.
+    assertThat(mvc.get().uri("/swagger-ui/index.html")).hasStatusOk();
+    assertThat(mvc.get().uri("/swagger-ui/swagger-ui-bundle.js")).hasStatusOk();
+  }
 }
