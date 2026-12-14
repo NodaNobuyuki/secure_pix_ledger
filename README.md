@@ -231,8 +231,9 @@ Each phase has a Definition of Done and starts only after the previous one passe
    concurrency and invariant test suites.
 2. **Identity:** stateless Spring Security, Argon2id, short-lived JWTs, rotating refresh tokens
    with reuse detection, TOTP, IDOR protection, rate limiting, STRIDE threat model.
-3. **Evidence:** hash-chained audit log with verification, red-team test suite attacking the
-   API, red-team report.
+3. **Evidence:** hybrid post-quantum transfer signatures (ECDSA P-256 + ML-DSA-65,
+   [plan](docs/plans/post-quantum-transfer-signatures.md)), hash-chained audit log with
+   verification, red-team test suite attacking the API, red-team report.
 4. **Intelligence:** rule-based fraud engine (score and allow/step-up/block), metrics and
    Grafana dashboards.
 
@@ -273,5 +274,6 @@ These are deliberate at this point of Phase 2:
 | [0013](docs/adr/0013-password-storage-and-registration.md) | Hash passwords with Argon2id; log in with usernames, not emails |
 | [0014](docs/adr/0014-jwt-access-tokens.md) | Short-lived RS256 JWT access tokens |
 | [0015](docs/adr/0015-resource-ownership.md) | Accounts belong to users; someone else's resources look like missing ones |
+| [0016](docs/adr/0016-refresh-tokens-and-logout.md) | Rotating opaque refresh tokens with reuse detection; logout revokes sessions (proposed) |
 
 New decisions start from the [template](docs/adr/0000-template.md).
