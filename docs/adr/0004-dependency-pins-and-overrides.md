@@ -41,6 +41,14 @@ want, but two situations came up during bootstrap:
   so `swagger-ui-bundle.js` returned 404. `application.properties` therefore sets
   `springdoc.swagger-ui.version=@swagger-ui.version@`, filled in from `pom.xml` by Boot's resource
   filtering. `OpenApiDocsTests` checks that the UI's assets resolve from the overridden webjar.
+- *Note (2026-12-14, later): two newer CVEs are suppressed for DOMPurify 3.4.17.* After the
+  override, the gate still failed on CVE-2026-144292 (CVSS 10 in the scanner, 7.6 CVSS 4.0 at
+  NVD; fixed in DOMPurify 3.5.0) and CVE-2026-140391 (fixed in 3.4.18). No `swagger-ui` release
+  bundles either fix: 5.36.0 is the newest and still ships 3.4.17. Both need `sanitize()` with
+  `SAFE_FOR_TEMPLATES` and output that a template engine (Vue, AngularJS) compiles. The 5.36.0
+  bundle has a single `sanitize()` call, without that option and with `<form>` forbidden (both
+  exploits nest form elements), and React renders the result. So these two CVEs are suppressed
+  **until 2027-01-14**, for DOMPurify 3.4.17 only, as the 2026-10-29 note did for 3.4.13.
 
 ## Alternatives considered
 
@@ -58,4 +66,7 @@ want, but two situations came up during bootstrap:
 - **Remove the `swagger-ui.version` override once we move to a springdoc release that brings a
   webjar with DOMPurify ≥ 3.4.17** (3.3.0 or later, with the Boot 4.2 upgrade). Phase 2 Step 9
   also limits Swagger UI to the `dev` profile.
+- **Drop the DOMPurify 3.4.17 suppression once a `swagger-ui` webjar bundles DOMPurify ≥ 3.5.0**
+  (move the override to it). If none exists by 2027-01-14, the gate fails again and the risk is
+  re-reviewed.
 - Builds are reproducible: the same commit resolves the same tool versions.
