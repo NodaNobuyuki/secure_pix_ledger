@@ -98,6 +98,24 @@ public class SessionService {
     return issue(session, user, now);
   }
 
+  /**
+   * Ends the session the token belongs to. Any of its tokens will do, even a used or expired one:
+   * holding it is proof enough to end the session. An unknown token is ignored, and the caller is
+   * not told (ADR-0016). Access tokens already issued stay valid until they expire.
+   */
+  @Transactional
+  public void logout(RefreshToken token) {
+    sessions
+        .findByTokenHash(token.hash())
+        .ifPresent(stored -> sessions.revoke(stored.session().id(), RevokeReason.LOGOUT, now()));
+  }
+
+  /** Ends every active session of the user, for a lost or shared device. */
+  @Transactional
+  public void logoutAll(UUID userId) {
+    sessions.revokeAll(userId, RevokeReason.LOGOUT_ALL, now());
+  }
+
   private IssuedTokens issue(RefreshSession session, User user, Instant now) {
     RefreshToken refreshToken = RefreshToken.random();
     Instant expiresAt = session.tokenExpiry(now, idleTimeout);

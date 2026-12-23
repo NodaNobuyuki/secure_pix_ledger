@@ -15,10 +15,10 @@ with a tamper-evident audit trail, fraud detection and observability.
 ## Status
 
 **Phase 1 (financial correctness) is complete.** Phase 2 (identity) is in progress: users can
-register and log in, every account and transfer endpoint requires an access token, and each user
-can see and move only their own money. Tokens cannot be revoked and nothing limits login attempts
-yet, so run it only on your own machine. See the [roadmap](#roadmap) and
-the [known limitations](#known-limitations).
+register, log in, stay logged in with rotating refresh tokens, and log out; every account and
+transfer endpoint requires an access token, and each user can see and move only their own money.
+Nothing limits login attempts yet, so run it only on your own machine. See the
+[roadmap](#roadmap) and the [known limitations](#known-limitations).
 
 ## What the ledger guarantees
 
@@ -67,10 +67,19 @@ amounts anywhere, including the JSON parser, which rejects `25.5`.
 | `POST` | `/transfers` | `201` completed, or `422` rejected; requires an `Idempotency-Key` header. The source must be the caller's; the destination can be anyone's |
 | `GET` | `/transfers/{id}` | `200`: a transfer the caller sent, or a completed one they received |
 | `POST` | `/auth/register` | `201`: registers a customer; `409` if the username is taken |
-| `POST` | `/auth/login` | `200`: a 10-minute access token; `401` for any wrong credentials |
+| `POST` | `/auth/login` | `200`: a 10-minute access token and a refresh token; `401` for any wrong credentials |
+| `POST` | `/auth/refresh` | `200`: a new pair of tokens for a refresh token; `401` if it is not valid |
+| `POST` | `/auth/logout` | `204`, whatever the token: ends the session of the refresh token in the body, if there is one |
+| `POST` | `/auth/logout-all` | `204`: ends every session of the caller; needs an access token |
 
-Every endpoint except register, login and the docs needs `Authorization: Bearer <accessToken>`;
-without a valid token the answer is `401` ([ADR-0014](docs/adr/0014-jwt-access-tokens.md)).
+Every endpoint except register, login, refresh, logout and the docs needs
+`Authorization: Bearer <accessToken>`; without a valid token the answer is `401`
+([ADR-0014](docs/adr/0014-jwt-access-tokens.md)).
+
+Each refresh token works once, expires after 30 idle minutes, and is stored only as a hash. If a
+used one comes back, someone may hold a stolen copy, so the whole session ends. A session lasts
+12 hours at most ([ADR-0016](docs/adr/0016-refresh-tokens-and-logout.md)).
+
 Accounts and transfers are for customers: a token without the customer role gets `403`. The
 caller is always the token's subject, never an id from the request, and someone else's account or
 transfer gets the same `404` as one that does not exist, so ids cannot be probed
@@ -95,10 +104,12 @@ ops/scripts/generate-jwt-keys.sh                      # access token signing key
 export DEMO_USER_PASSWORD=$(openssl rand -base64 18)  # synthetic; the demo users get it
 SPRING_PROFILES_ACTIVE=dev docker compose up -d --build
 
+tokens() { # tokens <username>: logs in and prints the JSON response with both tokens
+  jq -n --arg u "$1" --arg p "$DEMO_USER_PASSWORD" '{username: $u, password: $p}' |
+    curl -s http://localhost:8080/auth/login -H 'Content-Type: application/json' -d @-
+}
 login() { # login <username>: prints an Authorization header; the token lasts 10 minutes
-  printf 'Authorization: Bearer %s' "$(jq -n --arg u "$1" --arg p "$DEMO_USER_PASSWORD" \
-    '{username: $u, password: $p}' | curl -s http://localhost:8080/auth/login \
-    -H 'Content-Type: application/json' -d @- | jq -r .accessToken)"
+  printf 'Authorization: Bearer %s' "$(tokens "$1" | jq -r .accessToken)"
 }
 ALICE=$(login alice)
 BOB=$(login bob)
@@ -127,6 +138,25 @@ On a fresh database:
 | `curl -s -H "$ALICE" http://localhost:8080/accounts` | only alice's account, balance `97600`; bob's lists `$B` with `7400` |
 | `curl -si -H "$ALICE" http://localhost:8080/accounts/00000000-0000-0000-0000-000000000001` | `404`, like any unknown account: this is the internal funding account |
 | `curl -si http://localhost:8080/accounts/$A` | `401` with `WWW-Authenticate: Bearer`: no token |
+
+Refresh tokens and logout, using the same functions:
+
+```bash
+auth() { # auth <refresh|logout> <refresh token>: prints the body, then the status
+  curl -s -w '%{stderr}\n%{http_code}\n' http://localhost:8080/auth/$1 \
+    -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$2\"}"
+}
+R1=$(tokens alice | jq -r .refreshToken)
+R2=$(auth refresh $R1 | jq -r .refreshToken)  # 200: a new pair; R1 is now spent
+auth refresh $R1                              # 401 invalid-refresh-token: reuse ends the session
+auth refresh $R2                              # 401 too, although R2 was never used
+docker compose logs app | grep reuse          # one WARN naming the session and user, never a token
+
+R3=$(tokens alice | jq -r .refreshToken)      # a new login is a new session
+auth logout $R3                               # 204
+auth refresh $R3                              # 401
+curl -si -X POST -H "$ALICE" http://localhost:8080/auth/logout-all   # 204: all alice's sessions
+```
 
 Restarting the app does not fund the accounts again: each seed deposit has a fixed idempotency
 key, so later runs replay it. The demo users keep the password they were created with, so in a
@@ -186,11 +216,13 @@ every balance equals the sum of its account's entries.
 |---|---|
 | `domain/*Test` | Money arithmetic and overflow, transfer and account rules (plain unit tests, no Spring) |
 | `SchemaConstraintsTests` | The database alone rejects invalid states, bypassing the domain model, even for the schema owner |
-| `LeastPrivilegeTests` | The app's database role cannot delete, truncate, alter tables, disable the ledger or ownership triggers, or change who owns an account or sent a transfer |
+| `LeastPrivilegeTests` | The app's database role cannot delete, truncate, alter tables, disable the ledger or ownership triggers, change who owns an account or sent a transfer, or prolong a login session |
 | `OwnershipMigrationTests` | The ownership migrations refuse to run over data that has no owner |
 | `JpaRepositoriesTests` | Persistence adapters round-trip, and writes require the row lock |
 | `TransferServiceTests` | Use cases: stored rejections, replay, key reuse, race replay, lock timeout, ownership (a stranger is refused without waiting for the owner's lock) |
 | `RegistrationServiceTests` | Concurrent sign-ups with one username create exactly one user |
+| `SessionServiceTest` | Refresh token rules with a controlled clock: rotation, both time limits, reuse, logout |
+| `ParallelRefreshTests`, `RefreshRollbackTests` | One refresh token used 20 times at once yields one successor and ends the session; a server error leaves the token usable |
 | `ConcurrentTransfersTests` | 500 transfers at once: a drained hot account, crossed pairs, a random mesh |
 | `ParallelIdempotencyTests` | One key under contention: identical requests execute once, different ones get `422` |
 | `*ApiTests` | HTTP contract: status codes, problem types, headers, strict JSON, tokens and roles, other users' resources |
@@ -241,8 +273,10 @@ Each phase has a Definition of Done and starts only after the previous one passe
 
 These are deliberate at this point of Phase 2:
 
-- **No logout or refresh yet.** An access token lasts 10 minutes and cannot be revoked; after
-  that, log in again. Refresh tokens and logout are the next Phase 2 step.
+- **Logout is not instant.** It stops new access tokens, but one already issued works until it
+  expires, up to 10 minutes ([ADR-0016](docs/adr/0016-refresh-tokens-and-logout.md)).
+- **Old sessions are never deleted.** Expired and revoked refresh tokens stay in the database; a
+  cleanup job would need its own `DELETE` permission.
 - **No rate limiting or lockout yet.** Nothing slows down password guessing or floods of
   requests. A later Phase 2 step adds both.
 - **No admin endpoints yet.** Admin tokens are refused on accounts and transfers (`403`); the

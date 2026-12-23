@@ -216,6 +216,45 @@ class SecurityApiTests {
   }
 
   @Test
+  void logoutWorksAfterTheAccessTokenExpired() {
+    AuthFixture.LoggedIn user = auth.newCustomer();
+    clock.advance(Duration.ofMinutes(12));
+
+    MvcTestResult result =
+        mvc.post()
+            .uri("/auth/logout")
+            .header(HttpHeaders.AUTHORIZATION, user.authorization())
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"refreshToken\":\"" + user.refreshToken().value() + "\"}")
+            .exchange();
+
+    assertThat(result).hasStatus(HttpStatus.NO_CONTENT);
+  }
+
+  @Test
+  void logoutAllNeedsAnAccessToken() {
+    // Unlike logout: ending every session takes proof of being the user, not just one token.
+    assertThat(mvc.post().uri("/auth/logout-all").exchange())
+        .hasStatus(HttpStatus.UNAUTHORIZED)
+        .headers()
+        .hasValue(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+  }
+
+  @Test
+  void loggingOutLeavesTheAccessTokenValidUntilItExpires() {
+    // Accepted in ADR-0016: access tokens are not looked up, so they cannot be revoked.
+    AuthFixture.LoggedIn user = auth.newCustomer();
+    mvc.post()
+        .uri("/auth/logout-all")
+        .header(HttpHeaders.AUTHORIZATION, user.authorization())
+        .exchange();
+
+    assertThat(openAccount(user.authorization())).hasStatus(HttpStatus.CREATED);
+    clock.advance(Duration.ofMinutes(12));
+    assertThat(openAccount(user.authorization())).hasStatus(HttpStatus.UNAUTHORIZED);
+  }
+
+  @Test
   void noSessionIsEverCreated() {
     MvcTestResult result = openAccount(bearer);
 

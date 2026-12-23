@@ -165,6 +165,66 @@ class SessionServiceTest {
     assertThat(stored.revoked).isEmpty();
   }
 
+  @Test
+  void loggingOutEndsOnlyThatSession() {
+    RefreshToken here = open().refreshToken();
+    RefreshToken otherDevice = open().refreshToken();
+
+    sessions.logout(here);
+
+    assertRefused(here);
+    assertThat(stored.revoked).hasSize(1).containsValue(RevokeReason.LOGOUT);
+    assertThat(sessions.refresh(otherDevice)).isNotNull();
+  }
+
+  @Test
+  void anyTokenOfTheSessionCanLogItOut() {
+    // A client that lost a refresh response only has the old token, and still gets to log out.
+    RefreshToken used = open().refreshToken();
+    RefreshToken current = sessions.refresh(used).refreshToken();
+
+    sessions.logout(used);
+
+    assertRefused(current);
+    assertThat(stored.revoked).containsValue(RevokeReason.LOGOUT);
+  }
+
+  @Test
+  void usingATokenAfterLogoutIsNotReuse() {
+    RefreshToken used = open().refreshToken();
+    sessions.refresh(used);
+    sessions.logout(used);
+
+    assertRefused(used);
+
+    assertThat(stored.revoked).hasSize(1).containsValue(RevokeReason.LOGOUT);
+  }
+
+  @Test
+  void loggingOutWithAnUnknownTokenDoesNothing() {
+    RefreshToken token = open().refreshToken();
+
+    sessions.logout(RefreshToken.random());
+
+    assertThat(sessions.refresh(token)).isNotNull();
+  }
+
+  @Test
+  void loggingOutEverywhereEndsAllSessionsOfThatUserOnly() {
+    RefreshToken phone = open().refreshToken();
+    RefreshToken laptop = open().refreshToken();
+    User bob = user(UUID.randomUUID(), Role.CUSTOMER);
+    RefreshToken bobs = sessions.open(bob, LoginMethod.PASSWORD).refreshToken();
+
+    sessions.logoutAll(alice.id());
+
+    assertRefused(phone);
+    assertRefused(laptop);
+    assertThat(sessions.refresh(bobs)).isNotNull();
+    // It ends the sessions there are, not the ability to log in again.
+    assertThat(sessions.refresh(open().refreshToken())).isNotNull();
+  }
+
   private IssuedTokens open() {
     return sessions.open(alice, LoginMethod.PASSWORD);
   }

@@ -11,6 +11,8 @@ import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -47,11 +49,25 @@ class AuthController {
 
   /** Exchanges a refresh token for a new pair. Each refresh token works once (ADR-0016). */
   @PostMapping("/refresh")
-  ResponseEntity<TokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
+  ResponseEntity<TokenResponse> refresh(@Valid @RequestBody RefreshTokenRequest request) {
     // Parsed out here, before the use case opens a transaction, so garbage costs no connection.
     RefreshToken token =
         RefreshToken.parse(request.refreshToken()).orElseThrow(InvalidRefreshTokenException::new);
     return uncached(sessions.refresh(token));
+  }
+
+  /** Ends the token's session. The answer never reveals whether there was one (ADR-0016). */
+  @PostMapping("/logout")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void logout(@Valid @RequestBody RefreshTokenRequest request) {
+    RefreshToken.parse(request.refreshToken()).ifPresent(sessions::logout);
+  }
+
+  /** Ends every session of the caller, of any role (ADR-0016). */
+  @PostMapping("/logout-all")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void logoutAll(@AuthenticationPrincipal Jwt caller) {
+    sessions.logoutAll(Callers.id(caller));
   }
 
   // A token in a shared or browser cache could be replayed by the next user of that cache.
