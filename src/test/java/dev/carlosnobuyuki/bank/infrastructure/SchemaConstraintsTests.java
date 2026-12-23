@@ -309,6 +309,111 @@ class SchemaConstraintsTests {
         .hasMessageContaining("users_password_hash_encoded");
   }
 
+  @Test
+  void rejectsReusingAUsedRefreshToken() {
+    // ADR-0016: marking a token used is what makes a second use detectable, so it cannot be undone,
+    // nor moved to another time.
+    String token = insertRefreshToken(insertRefreshSession());
+    jdbc.update("UPDATE refresh_tokens SET used_at = now() WHERE token_hash = ?", token);
+
+    for (String value : new String[] {"NULL", "now() + interval '1 minute'"}) {
+      assertRefused(
+          "UPDATE refresh_tokens SET used_at = " + value + " WHERE token_hash = ?",
+          token,
+          "refresh_tokens_use_is_final");
+    }
+  }
+
+  @Test
+  void rejectsRevivingARevokedSession() {
+    UUID session = insertRefreshSession();
+    jdbc.update(
+        "UPDATE refresh_sessions SET revoked_at = now(), revoke_reason = 'REUSE' WHERE id = ?",
+        session);
+
+    for (String change :
+        new String[] {"revoked_at = NULL, revoke_reason = NULL", "revoke_reason = 'LOGOUT'"}) {
+      assertRefused(
+          "UPDATE refresh_sessions SET " + change + " WHERE id = ?",
+          session,
+          "refresh_sessions_revocation_is_final");
+    }
+  }
+
+  @Test
+  void rejectsRevocationWithoutReasonAndReasonWithoutRevocation() {
+    UUID session = insertRefreshSession();
+
+    for (String change : new String[] {"revoked_at = now()", "revoke_reason = 'LOGOUT'"}) {
+      assertRefused(
+          "UPDATE refresh_sessions SET " + change + " WHERE id = ?",
+          session,
+          "refresh_sessions_revoke_reason_iff_revoked");
+    }
+  }
+
+  @Test
+  void rejectsUnknownRevokeReason() {
+    assertRefused(
+        "UPDATE refresh_sessions SET revoked_at = now(), revoke_reason = 'BORED' WHERE id = ?",
+        insertRefreshSession(),
+        "refresh_sessions_revoke_reason_valid");
+  }
+
+  @Test
+  void rejectsUnknownLoginMethod() {
+    assertThatThrownBy(() -> insertRefreshSession("GUESSED"))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("refresh_sessions_amr_valid");
+  }
+
+  @Test
+  void rejectsRefreshTokenStoredInPlaintext() {
+    UUID session = insertRefreshSession();
+
+    // 64 characters, so only the hex check can catch it.
+    assertThatThrownBy(() -> insertRefreshToken(session, "spl_rt_" + "A".repeat(57)))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining("refresh_tokens_token_hash_hex");
+  }
+
+  private UUID insertRefreshSession() {
+    return insertRefreshSession("PASSWORD");
+  }
+
+  private UUID insertRefreshSession(String amr) {
+    UUID id = UUID.randomUUID();
+    jdbc.update(
+        "INSERT INTO refresh_sessions (id, user_id, amr, created_at, expires_at)"
+            + " VALUES (?, ?, ?, now(), now() + interval '12 hours')",
+        id,
+        insertUser(),
+        amr);
+    return id;
+  }
+
+  private String insertRefreshToken(UUID session) {
+    return insertRefreshToken(session, HASH);
+  }
+
+  private String insertRefreshToken(UUID session, String tokenHash) {
+    jdbc.update(
+        "INSERT INTO refresh_tokens (token_hash, session_id, issued_at, expires_at)"
+            + " VALUES (?, ?, now(), now() + interval '30 minutes')",
+        tokenHash,
+        session);
+    return tokenHash;
+  }
+
+  // A failed statement aborts the transaction, so each attempt gets its own savepoint.
+  private void assertRefused(String sql, Object id, String constraint) {
+    jdbc.execute("SAVEPOINT attempt");
+    assertThatThrownBy(() -> jdbc.update(sql, id))
+        .isInstanceOf(DataIntegrityViolationException.class)
+        .hasMessageContaining(constraint);
+    jdbc.execute("ROLLBACK TO SAVEPOINT attempt");
+  }
+
   private UUID insertUser(String username, String role, String passwordHash) {
     UUID id = UUID.randomUUID();
     jdbc.update(

@@ -17,7 +17,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * The application's own connection cannot rewrite history, remove the ledger's guards, change an
- * account's type or owner, or promote a user, even if the application is compromised (ADR-0012).
+ * account's type or owner, promote a user, or prolong a login session, even if the application is
+ * compromised (ADR-0012, ADR-0016).
  */
 @IntegrationTest
 class LeastPrivilegeTests {
@@ -63,6 +64,15 @@ class LeastPrivilegeTests {
         "UPDATE users SET role = 'ADMIN'",
         "UPDATE users SET password_hash = '{noop}x'",
         "DELETE FROM users",
+        "UPDATE refresh_sessions SET expires_at = now()",
+        "UPDATE refresh_sessions SET user_id = gen_random_uuid()",
+        "DELETE FROM refresh_sessions",
+        "DROP TRIGGER refresh_sessions_revocation_is_final ON refresh_sessions",
+        "UPDATE refresh_tokens SET expires_at = now()",
+        "UPDATE refresh_tokens SET session_id = gen_random_uuid()",
+        "UPDATE refresh_tokens SET token_hash = repeat('0', 64)",
+        "DELETE FROM refresh_tokens",
+        "DROP TRIGGER refresh_tokens_use_is_final ON refresh_tokens",
         "ALTER TABLE accounts DROP CONSTRAINT accounts_customer_balance_non_negative",
         "DROP TABLE accounts",
         "CREATE TABLE shadow_ledger (id INT)",

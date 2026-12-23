@@ -7,6 +7,8 @@ import dev.carlosnobuyuki.bank.AuthFixture;
 import dev.carlosnobuyuki.bank.IntegrationTest;
 import dev.carlosnobuyuki.bank.application.port.AccountRepository;
 import dev.carlosnobuyuki.bank.application.port.DuplicateIdempotencyKeyException;
+import dev.carlosnobuyuki.bank.application.port.RefreshSessionRepository;
+import dev.carlosnobuyuki.bank.application.port.StoredRefreshToken;
 import dev.carlosnobuyuki.bank.application.port.TransferRepository;
 import dev.carlosnobuyuki.bank.domain.Account;
 import dev.carlosnobuyuki.bank.domain.AccountType;
@@ -16,13 +18,20 @@ import dev.carlosnobuyuki.bank.domain.SystemAccounts;
 import dev.carlosnobuyuki.bank.domain.Transfer;
 import dev.carlosnobuyuki.bank.domain.TransferResult;
 import dev.carlosnobuyuki.bank.domain.TransferStatus;
+import dev.carlosnobuyuki.bank.domain.auth.LoginMethod;
+import dev.carlosnobuyuki.bank.domain.auth.RefreshSession;
+import dev.carlosnobuyuki.bank.domain.auth.RefreshToken;
+import dev.carlosnobuyuki.bank.domain.auth.RevokeReason;
 import jakarta.persistence.EntityManager;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
@@ -44,6 +53,7 @@ class JpaRepositoriesTests {
   @Autowired AuthFixture auth;
   @Autowired AccountRepository accounts;
   @Autowired TransferRepository transfers;
+  @Autowired RefreshSessionRepository sessions;
   @Autowired EntityManager entityManager;
   @Autowired JdbcTemplate jdbc;
   @Autowired DataSource dataSource;
@@ -219,6 +229,94 @@ class JpaRepositoriesTests {
         .isInstanceOf(DuplicateIdempotencyKeyException.class)
         .extracting(e -> ((DuplicateIdempotencyKeyException) e).idempotencyKey())
         .isEqualTo(key);
+  }
+
+  @Test
+  void findsTheSessionOfARefreshToken() {
+    RefreshSession session = newSession(auth.newAccountOwner(), NOW);
+    String hash = newToken(session);
+    flushAndClear();
+
+    StoredRefreshToken found = sessions.findByTokenHash(hash).orElseThrow();
+
+    assertThat(found.session()).isEqualTo(session);
+    assertThat(found.expiresAt()).isEqualTo(NOW.plus(Duration.ofMinutes(30)));
+    assertThat(sessions.findByTokenHash("0".repeat(64))).isEmpty();
+  }
+
+  @Test
+  void refreshTokenCanBeMarkedUsedOnlyOnce() {
+    RefreshSession session = newSession(auth.newAccountOwner(), NOW);
+    String hash = newToken(session);
+    String other = newToken(session);
+
+    // No flush here: the update itself must see rows added earlier in the same transaction.
+    assertThat(sessions.markUsed(hash, NOW)).isTrue();
+    assertThat(sessions.markUsed(hash, NOW.plusSeconds(1))).isFalse();
+    assertThat(sessions.markUsed("0".repeat(64), NOW)).isFalse();
+
+    assertThat(usedAt(hash)).isEqualTo(NOW);
+    assertThat(usedAt(other)).isNull();
+  }
+
+  @Test
+  void revokesASessionOnlyOnceAndKeepsTheFirstReason() {
+    RefreshSession session = newSession(auth.newAccountOwner(), NOW);
+    String hash = newToken(session);
+    // Loaded before the update, so a stale cached copy would still look active afterwards.
+    assertThat(sessions.findByTokenHash(hash).orElseThrow().session().revoked()).isFalse();
+
+    assertThat(sessions.revoke(session.id(), RevokeReason.REUSE, NOW)).isTrue();
+    assertThat(sessions.revoke(session.id(), RevokeReason.LOGOUT, NOW.plusSeconds(1))).isFalse();
+
+    assertThat(sessions.findByTokenHash(hash).orElseThrow().session().revoked()).isTrue();
+    assertThat(revocation(session)).containsEntry("revoke_reason", "REUSE");
+  }
+
+  @Test
+  void revokeAllEndsOnlyTheUsersActiveSessions() {
+    UUID user = auth.newAccountOwner();
+    RefreshSession first = newSession(user, NOW);
+    RefreshSession second = newSession(user, NOW);
+    RefreshSession loggedOut = newSession(user, NOW);
+    RefreshSession expired = newSession(user, NOW.minus(Duration.ofHours(13)));
+    RefreshSession someoneElses = newSession(auth.newAccountOwner(), NOW);
+    sessions.revoke(loggedOut.id(), RevokeReason.LOGOUT, NOW);
+
+    sessions.revokeAll(user, RevokeReason.LOGOUT_ALL, NOW);
+
+    assertThat(revocation(first)).containsEntry("revoke_reason", "LOGOUT_ALL");
+    assertThat(revocation(second)).containsEntry("revoke_reason", "LOGOUT_ALL");
+    assertThat(revocation(loggedOut)).containsEntry("revoke_reason", "LOGOUT");
+    assertThat(revocation(expired)).containsEntry("revoked_at", null);
+    assertThat(revocation(someoneElses)).containsEntry("revoked_at", null);
+  }
+
+  private RefreshSession newSession(UUID user, Instant login) {
+    RefreshSession session =
+        RefreshSession.start(
+            UUID.randomUUID(), user, LoginMethod.PASSWORD, login, Duration.ofHours(12));
+    sessions.add(session);
+    return session;
+  }
+
+  private String newToken(RefreshSession session) {
+    String hash = RefreshToken.random().hash();
+    Instant issuedAt = session.createdAt();
+    sessions.addToken(session.id(), hash, issuedAt, issuedAt.plus(Duration.ofMinutes(30)));
+    return hash;
+  }
+
+  private Instant usedAt(String tokenHash) {
+    var usedAt =
+        jdbc.queryForObject(
+            "SELECT used_at FROM refresh_tokens WHERE token_hash = ?", Timestamp.class, tokenHash);
+    return usedAt == null ? null : usedAt.toInstant();
+  }
+
+  private Map<String, Object> revocation(RefreshSession session) {
+    return jdbc.queryForMap(
+        "SELECT revoked_at, revoke_reason FROM refresh_sessions WHERE id = ?", session.id());
   }
 
   private Account newCustomer() {
