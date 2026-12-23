@@ -3,13 +3,21 @@ package dev.carlosnobuyuki.bank.api;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
+import dev.carlosnobuyuki.bank.AuthFixture;
+import dev.carlosnobuyuki.bank.AuthFixture.LoggedIn;
 import dev.carlosnobuyuki.bank.IntegrationTest;
+import dev.carlosnobuyuki.bank.MutableClock;
+import dev.carlosnobuyuki.bank.domain.auth.RefreshToken;
+import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -29,6 +37,8 @@ class AuthApiTests {
   @Autowired MockMvcTester mvc;
   @Autowired JdbcTemplate jdbc;
   @Autowired JwtDecoder decoder;
+  @Autowired AuthFixture auth;
+  @Autowired MutableClock clock;
 
   @Test
   void registersACustomerWithAnArgon2idHash() throws Exception {
@@ -140,6 +150,12 @@ class AuthApiTests {
     assertThat(result).hasStatus(HttpStatus.OK);
     assertThat(result).bodyJson().extractingPath("$.tokenType").isEqualTo("Bearer");
     assertThat(result).bodyJson().extractingPath("$.expiresIn").isEqualTo(600);
+    assertThat(result)
+        .bodyJson()
+        .extractingPath("$.refreshToken")
+        .asString()
+        .matches("spl_rt_[A-Za-z0-9_-]{43}");
+    assertThat(result).bodyJson().extractingPath("$.refreshExpiresIn").isEqualTo(1800);
     String token = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
     Jwt jwt = decoder.decode(token);
     assertThat(jwt.getSubject()).isEqualTo(id);
@@ -199,6 +215,103 @@ class AuthApiTests {
 
     assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
     assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("password");
+  }
+
+  @Test
+  void refreshReturnsANewPairForTheSameUser() throws Exception {
+    LoggedIn user = auth.newCustomer();
+
+    MvcTestResult result = refresh(user.refreshToken().value());
+
+    assertThat(result).hasStatus(HttpStatus.OK);
+    assertThat(result).headers().hasValue(HttpHeaders.CACHE_CONTROL, "no-store");
+    assertThat(result).bodyJson().extractingPath("$.tokenType").isEqualTo("Bearer");
+    assertThat(result).bodyJson().extractingPath("$.expiresIn").isEqualTo(600);
+    assertThat(result).bodyJson().extractingPath("$.refreshExpiresIn").isEqualTo(1800);
+    assertThat(refreshTokenIn(result)).isNotEqualTo(user.refreshToken().value());
+    String token = JsonPath.read(result.getResponse().getContentAsString(), "$.accessToken");
+    Jwt jwt = decoder.decode(token);
+    assertThat(jwt.getSubject()).isEqualTo(user.id().toString());
+    assertThat(jwt.getClaimAsStringList("roles")).containsExactly("CUSTOMER");
+    assertThat(jwt.getClaimAsStringList("amr")).containsExactly("pwd");
+  }
+
+  @Test
+  @ExtendWith(OutputCaptureExtension.class)
+  void reusingARefreshTokenEndsTheSessionAndIsLogged(CapturedOutput output) throws Exception {
+    LoggedIn user = auth.newCustomer();
+    String stolen = user.refreshToken().value();
+    String current = refreshTokenIn(refresh(stolen));
+
+    assertThat(refresh(stolen)).hasStatus(HttpStatus.UNAUTHORIZED);
+    assertThat(refresh(current)).hasStatus(HttpStatus.UNAUTHORIZED);
+
+    Map<String, Object> session =
+        jdbc.queryForMap("SELECT * FROM refresh_sessions WHERE user_id = ?", user.id());
+    assertThat(session).containsEntry("revoke_reason", "REUSE");
+    // One warning for the theft, none for the retries that follow it.
+    assertThat(output.getOut().lines().filter(line -> line.contains("reuse")))
+        .singleElement()
+        .asString()
+        .contains("WARN", user.id().toString(), session.get("id").toString());
+    assertThat(output.getAll()).doesNotContain(stolen, current);
+  }
+
+  @Test
+  void everyRefreshFailureGetsTheSameAnswer() throws Exception {
+    String idle = auth.newCustomer().refreshToken().value();
+    clock.advance(Duration.ofMinutes(31));
+    String used = auth.newCustomer().refreshToken().value();
+    String revoked = refreshTokenIn(refresh(used));
+
+    List<MvcTestResult> failures =
+        List.of(
+            refresh(idle),
+            refresh(used),
+            refresh(revoked),
+            refresh(RefreshToken.random().value()),
+            refresh("<script>"),
+            refresh(""));
+
+    String expected = failures.getFirst().getResponse().getContentAsString();
+    for (MvcTestResult failure : failures) {
+      assertThat(failure)
+          .hasStatus(HttpStatus.UNAUTHORIZED)
+          .hasContentType(MediaType.APPLICATION_PROBLEM_JSON);
+      assertThat(failure).headers().hasValue(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+      assertThat(failure.getResponse().getContentAsString()).isEqualTo(expected);
+    }
+    assertThat(failures.getFirst())
+        .bodyJson()
+        .extractingPath("$.type")
+        .asString()
+        .endsWith("#invalid-refresh-token");
+    assertThat(expected).doesNotContain("spl_rt_", "script");
+  }
+
+  @Test
+  void refreshWithoutATokenIs400() {
+    MvcTestResult result =
+        mvc.post()
+            .uri("/auth/refresh")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{}")
+            .exchange();
+
+    assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+    assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("refreshToken");
+  }
+
+  private MvcTestResult refresh(String refreshToken) {
+    return mvc.post()
+        .uri("/auth/refresh")
+        .contentType(MediaType.APPLICATION_JSON)
+        .content("{\"refreshToken\":\"" + refreshToken + "\"}")
+        .exchange();
+  }
+
+  private static String refreshTokenIn(MvcTestResult result) throws Exception {
+    return JsonPath.read(result.getResponse().getContentAsString(), "$.refreshToken");
   }
 
   private MvcTestResult login(String username, String password) {

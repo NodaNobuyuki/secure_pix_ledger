@@ -2,6 +2,7 @@ package dev.carlosnobuyuki.bank.infrastructure.security;
 
 import dev.carlosnobuyuki.bank.application.port.AccessToken;
 import dev.carlosnobuyuki.bank.application.port.AccessTokenIssuer;
+import dev.carlosnobuyuki.bank.domain.auth.LoginMethod;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import java.time.Clock;
 import java.time.Duration;
@@ -30,8 +31,6 @@ class JwtAccessTokenIssuer implements AccessTokenIssuer {
 
   static final String ROLES_CLAIM = "roles";
   static final String AMR_CLAIM = "amr";
-  // RFC 8176 method for "password". MFA adds "otp" (ADR-0018).
-  static final String PASSWORD_METHOD = "pwd";
 
   private final JwtEncoder encoder;
   private final JwtProperties properties;
@@ -44,7 +43,7 @@ class JwtAccessTokenIssuer implements AccessTokenIssuer {
   }
 
   @Override
-  public AccessToken issue(User user) {
+  public AccessToken issue(User user, LoginMethod loginMethod) {
     // JWT times are whole seconds.
     Instant now = clock.instant().truncatedTo(ChronoUnit.SECONDS);
     JwsHeader header = JwsHeader.with(SignatureAlgorithm.RS256).type(TYPE).build();
@@ -54,12 +53,19 @@ class JwtAccessTokenIssuer implements AccessTokenIssuer {
             .audience(List.of(properties.audience()))
             .subject(user.id().toString())
             .claim(ROLES_CLAIM, List.of(user.role().name()))
-            .claim(AMR_CLAIM, List.of(PASSWORD_METHOD))
+            .claim(AMR_CLAIM, amr(loginMethod))
             .id(UUID.randomUUID().toString())
             .issuedAt(now)
             .expiresAt(now.plus(TTL))
             .build();
     String token = encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
     return new AccessToken(token, TTL);
+  }
+
+  // RFC 8176 names. MFA adds a login method that maps to "pwd" and "otp" (ADR-0018).
+  private static List<String> amr(LoginMethod loginMethod) {
+    return switch (loginMethod) {
+      case PASSWORD -> List.of("pwd");
+    };
   }
 }

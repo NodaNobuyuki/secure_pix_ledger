@@ -35,4 +35,10 @@ public record RefreshSession(
   public boolean isActiveAt(Instant now) {
     return !revoked && now.isBefore(expiresAt);
   }
+
+  /** When a refresh token issued now expires: after the idle timeout, or with the session. */
+  public Instant tokenExpiry(Instant now, Duration idleTimeout) {
+    Instant idleExpiry = now.plus(idleTimeout);
+    return idleExpiry.isBefore(expiresAt) ? idleExpiry : expiresAt;
+  }
 }

@@ -18,6 +18,7 @@ final class Problems {
   static final URI ACCOUNT_BUSY = URI.create(BASE + "account-busy");
   static final URI USERNAME_TAKEN = URI.create(BASE + "username-taken");
   static final URI INVALID_CREDENTIALS = URI.create(BASE + "invalid-credentials");
+  static final URI INVALID_REFRESH_TOKEN = URI.create(BASE + "invalid-refresh-token");
 
   private Problems() {}
 

@@ -1,11 +1,13 @@
 package dev.carlosnobuyuki.bank;
 
+import dev.carlosnobuyuki.bank.application.auth.IssuedTokens;
 import dev.carlosnobuyuki.bank.application.auth.LoginService;
 import dev.carlosnobuyuki.bank.application.auth.RegistrationService;
 import dev.carlosnobuyuki.bank.application.port.PasswordHasher;
 import dev.carlosnobuyuki.bank.application.port.UserRepository;
 import dev.carlosnobuyuki.bank.domain.auth.Password;
 import dev.carlosnobuyuki.bank.domain.auth.PasswordHash;
+import dev.carlosnobuyuki.bank.domain.auth.RefreshToken;
 import dev.carlosnobuyuki.bank.domain.auth.Role;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import dev.carlosnobuyuki.bank.domain.auth.Username;
@@ -73,7 +75,9 @@ public final class AuthFixture {
   }
 
   private LoggedIn logIn(UUID id, String username) {
-    return new LoggedIn(id, username, "Bearer " + login.login(username, PASSWORD).value());
+    IssuedTokens tokens = login.login(username, PASSWORD);
+    return new LoggedIn(
+        id, username, "Bearer " + tokens.accessToken().value(), tokens.refreshToken());
   }
 
   private static String uniqueName() {
@@ -85,5 +89,6 @@ public final class AuthFixture {
    *
    * @param authorization the value for the {@code Authorization} header
    */
-  public record LoggedIn(UUID id, String username, String authorization) {}
+  public record LoggedIn(
+      UUID id, String username, String authorization, RefreshToken refreshToken) {}
 }

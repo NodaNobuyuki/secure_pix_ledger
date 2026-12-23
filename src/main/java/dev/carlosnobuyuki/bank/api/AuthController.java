@@ -1,8 +1,11 @@
 package dev.carlosnobuyuki.bank.api;
 
+import dev.carlosnobuyuki.bank.application.auth.InvalidRefreshTokenException;
+import dev.carlosnobuyuki.bank.application.auth.IssuedTokens;
 import dev.carlosnobuyuki.bank.application.auth.LoginService;
 import dev.carlosnobuyuki.bank.application.auth.RegistrationService;
-import dev.carlosnobuyuki.bank.application.port.AccessToken;
+import dev.carlosnobuyuki.bank.application.auth.SessionService;
+import dev.carlosnobuyuki.bank.domain.auth.RefreshToken;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import jakarta.validation.Valid;
 import org.springframework.http.CacheControl;
@@ -20,10 +23,12 @@ class AuthController {
 
   private final RegistrationService registration;
   private final LoginService login;
+  private final SessionService sessions;
 
-  AuthController(RegistrationService registration, LoginService login) {
+  AuthController(RegistrationService registration, LoginService login, SessionService sessions) {
     this.registration = registration;
     this.login = login;
+    this.sessions = sessions;
   }
 
   /** Registers a customer (ADR-0013). There is no user resource to point a Location header at. */
@@ -34,11 +39,25 @@ class AuthController {
     return RegistrationResponse.from(user);
   }
 
-  /** Exchanges a username and password for an access token (ADR-0014). */
+  /** Exchanges a username and password for an access and a refresh token (ADR-0014, ADR-0016). */
   @PostMapping("/login")
-  ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
-    AccessToken token = login.login(request.username(), request.password());
-    // A token in a shared or browser cache could be replayed by the next user of that cache.
-    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(LoginResponse.from(token));
+  ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+    return uncached(login.login(request.username(), request.password()));
+  }
+
+  /** Exchanges a refresh token for a new pair. Each refresh token works once (ADR-0016). */
+  @PostMapping("/refresh")
+  ResponseEntity<TokenResponse> refresh(@Valid @RequestBody RefreshRequest request) {
+    // Parsed out here, before the use case opens a transaction, so garbage costs no connection.
+    RefreshToken token =
+        RefreshToken.parse(request.refreshToken()).orElseThrow(InvalidRefreshTokenException::new);
+    return uncached(sessions.refresh(token));
+  }
+
+  // A token in a shared or browser cache could be replayed by the next user of that cache.
+  private static ResponseEntity<TokenResponse> uncached(IssuedTokens tokens) {
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(TokenResponse.from(tokens));
   }
 }

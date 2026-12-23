@@ -54,6 +54,16 @@ password. The response is the same whether the username is unknown, the password
 either one could never have been registered, so it cannot be used to find out which usernames
 exist. Check both and try again ([ADR-0014](adr/0014-jwt-access-tokens.md)).
 
+## invalid-refresh-token
+
+`401`, with `WWW-Authenticate: Bearer`. `POST /auth/refresh` did not accept the refresh token. The
+response is the same whether the token is malformed, unknown, expired, already used, or from a
+session that has ended. Log in again.
+
+Each refresh token works **once**: always keep the newest one, and do not resend a refresh whose
+response was lost. A second use looks like theft and ends the whole session
+([ADR-0016](adr/0016-refresh-tokens-and-logout.md)).
+
 ## username-taken
 
 `409`. `POST /auth/register` asked for a username that is already registered. Usernames are

@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.nimbusds.jose.jwk.RSAKey;
 import dev.carlosnobuyuki.bank.TestJwtKeys;
 import dev.carlosnobuyuki.bank.application.port.AccessToken;
+import dev.carlosnobuyuki.bank.domain.auth.LoginMethod;
 import dev.carlosnobuyuki.bank.domain.auth.PasswordHash;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import dev.carlosnobuyuki.bank.domain.auth.Username;
@@ -45,7 +46,7 @@ class JwtAccessTokenIssuerTest {
 
   @Test
   void signsWithRs256AndTheKeyThumbprintAsKid() throws Exception {
-    Jwt jwt = decode(issuer.issue(user));
+    Jwt jwt = decode(issuer.issue(user, LoginMethod.PASSWORD));
 
     String thumbprint = new RSAKey.Builder(KEYS.publicKey()).build().computeThumbprint().toString();
     assertThat(jwt.getHeaders())
@@ -56,7 +57,7 @@ class JwtAccessTokenIssuerTest {
 
   @Test
   void carriesTheClaimsTheAdrLists() {
-    Jwt jwt = decode(issuer.issue(user));
+    Jwt jwt = decode(issuer.issue(user, LoginMethod.PASSWORD));
 
     // Not getIssuer(), which insists on a URL; iss may be any string (RFC 7519).
     assertThat(jwt.getClaimAsString("iss")).isEqualTo("test-issuer");
@@ -69,7 +70,7 @@ class JwtAccessTokenIssuerTest {
 
   @Test
   void expiresTenMinutesAfterIssue() {
-    AccessToken token = issuer.issue(user);
+    AccessToken token = issuer.issue(user, LoginMethod.PASSWORD);
     Jwt jwt = decode(token);
 
     assertThat(jwt.getIssuedAt()).isEqualTo(Instant.parse("2026-10-29T12:00:00Z"));
@@ -79,12 +80,13 @@ class JwtAccessTokenIssuerTest {
 
   @Test
   void eachTokenHasItsOwnId() {
-    assertThat(decode(issuer.issue(user)).getId()).isNotEqualTo(decode(issuer.issue(user)).getId());
+    assertThat(decode(issuer.issue(user, LoginMethod.PASSWORD)).getId())
+        .isNotEqualTo(decode(issuer.issue(user, LoginMethod.PASSWORD)).getId());
   }
 
   @Test
   void payloadHoldsNoUsername() {
-    String payload = issuer.issue(user).value().split("\\.")[1];
+    String payload = issuer.issue(user, LoginMethod.PASSWORD).value().split("\\.")[1];
 
     assertThat(new String(Base64.getUrlDecoder().decode(payload), StandardCharsets.UTF_8))
         .doesNotContain("alice");
@@ -92,7 +94,7 @@ class JwtAccessTokenIssuerTest {
 
   @Test
   void toStringHidesTheToken() {
-    AccessToken token = issuer.issue(user);
+    AccessToken token = issuer.issue(user, LoginMethod.PASSWORD);
 
     assertThat(token.toString()).doesNotContain(token.value());
   }

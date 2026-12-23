@@ -25,8 +25,8 @@ import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * Who may call what (ADR-0014). Every request needs a valid access token except login, registration
- * and the API docs; accounts and transfers also need the customer role (ADR-0015).
+ * Who may call what (ADR-0014). Every request needs a valid access token except registration,
+ * login, refresh and the API docs; accounts and transfers also need the customer role (ADR-0015).
  */
 @Configuration(proxyBeanMethods = false)
 class SecurityConfig {
@@ -36,6 +36,8 @@ class SecurityConfig {
       new OrRequestMatcher(
           pathPattern(HttpMethod.POST, "/auth/register"),
           pathPattern(HttpMethod.POST, "/auth/login"),
+          // The refresh token in the body is the credential (ADR-0016).
+          pathPattern(HttpMethod.POST, "/auth/refresh"),
           // Public until a later Phase 2 step limits the docs to the dev profile.
           pathPattern(HttpMethod.GET, "/v3/api-docs/**"),
           pathPattern(HttpMethod.GET, "/swagger-ui/**"));

@@ -3,6 +3,7 @@ package dev.carlosnobuyuki.bank.application.port;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import dev.carlosnobuyuki.bank.domain.auth.Username;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Storage for users. Unlike the ledger repositories, each method is atomic on its own: use cases
@@ -21,4 +22,6 @@ public interface UserRepository {
   boolean existsByUsername(Username username);
 
   Optional<User> findByUsername(Username username);
+
+  Optional<User> findById(UUID id);
 }

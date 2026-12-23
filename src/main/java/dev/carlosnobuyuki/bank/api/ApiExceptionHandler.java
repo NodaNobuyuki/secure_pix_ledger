@@ -3,6 +3,7 @@ package dev.carlosnobuyuki.bank.api;
 import dev.carlosnobuyuki.bank.application.AccountNotFoundException;
 import dev.carlosnobuyuki.bank.application.IdempotencyKeyReusedException;
 import dev.carlosnobuyuki.bank.application.auth.InvalidCredentialsException;
+import dev.carlosnobuyuki.bank.application.auth.InvalidRefreshTokenException;
 import dev.carlosnobuyuki.bank.application.auth.UsernameTakenException;
 import dev.carlosnobuyuki.bank.domain.InvalidTransferException;
 import dev.carlosnobuyuki.bank.domain.auth.InvalidPasswordException;
@@ -97,12 +98,26 @@ class ApiExceptionHandler extends ResponseEntityExceptionHandler {
   // without hinting at which credential was wrong (ADR-0014).
   @ExceptionHandler
   ResponseEntity<ProblemDetail> invalidCredentials(InvalidCredentialsException e) {
-    ProblemDetail problem =
+    return unauthorized(
         Problems.of(
             HttpStatus.UNAUTHORIZED,
             Problems.INVALID_CREDENTIALS,
             "Invalid credentials",
-            "The username or password is incorrect.");
+            "The username or password is incorrect."));
+  }
+
+  // One answer whether the token was unknown, expired, used or revoked (ADR-0016).
+  @ExceptionHandler
+  ResponseEntity<ProblemDetail> invalidRefreshToken(InvalidRefreshTokenException e) {
+    return unauthorized(
+        Problems.of(
+            HttpStatus.UNAUTHORIZED,
+            Problems.INVALID_REFRESH_TOKEN,
+            "Invalid refresh token",
+            "The refresh token is not valid. Log in again."));
+  }
+
+  private static ResponseEntity<ProblemDetail> unauthorized(ProblemDetail problem) {
     return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
         .header(HttpHeaders.WWW_AUTHENTICATE, "Bearer")
         .body(problem);

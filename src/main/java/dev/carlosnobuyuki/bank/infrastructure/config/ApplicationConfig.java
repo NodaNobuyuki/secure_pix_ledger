@@ -6,12 +6,15 @@ import dev.carlosnobuyuki.bank.application.TransferExecutor;
 import dev.carlosnobuyuki.bank.application.TransferService;
 import dev.carlosnobuyuki.bank.application.auth.LoginService;
 import dev.carlosnobuyuki.bank.application.auth.RegistrationService;
+import dev.carlosnobuyuki.bank.application.auth.SessionService;
 import dev.carlosnobuyuki.bank.application.port.AccessTokenIssuer;
 import dev.carlosnobuyuki.bank.application.port.AccountRepository;
 import dev.carlosnobuyuki.bank.application.port.PasswordHasher;
+import dev.carlosnobuyuki.bank.application.port.RefreshSessionRepository;
 import dev.carlosnobuyuki.bank.application.port.TransferRepository;
 import dev.carlosnobuyuki.bank.application.port.UserRepository;
 import java.time.Clock;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -20,6 +23,7 @@ import org.springframework.context.annotation.Configuration;
  * registered here; Spring still applies their {@code @Transactional} through a proxy.
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(RefreshTokenProperties.class)
 class ApplicationConfig {
 
   @Bean
@@ -56,7 +60,18 @@ class ApplicationConfig {
   }
 
   @Bean
-  LoginService loginService(UserRepository users, PasswordHasher hasher, AccessTokenIssuer tokens) {
-    return new LoginService(users, hasher, tokens);
+  LoginService loginService(UserRepository users, PasswordHasher hasher, SessionService sessions) {
+    return new LoginService(users, hasher, sessions);
+  }
+
+  @Bean
+  SessionService sessionService(
+      RefreshSessionRepository sessions,
+      UserRepository users,
+      AccessTokenIssuer accessTokens,
+      Clock clock,
+      RefreshTokenProperties lifetimes) {
+    return new SessionService(
+        sessions, users, accessTokens, clock, lifetimes.idleTimeout(), lifetimes.maxLifetime());
   }
 }

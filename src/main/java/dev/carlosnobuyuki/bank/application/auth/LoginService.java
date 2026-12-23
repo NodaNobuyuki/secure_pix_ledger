@@ -1,11 +1,10 @@
 package dev.carlosnobuyuki.bank.application.auth;
 
-import dev.carlosnobuyuki.bank.application.port.AccessToken;
-import dev.carlosnobuyuki.bank.application.port.AccessTokenIssuer;
 import dev.carlosnobuyuki.bank.application.port.PasswordHasher;
 import dev.carlosnobuyuki.bank.application.port.UserRepository;
 import dev.carlosnobuyuki.bank.domain.auth.InvalidPasswordException;
 import dev.carlosnobuyuki.bank.domain.auth.InvalidUsernameException;
+import dev.carlosnobuyuki.bank.domain.auth.LoginMethod;
 import dev.carlosnobuyuki.bank.domain.auth.Password;
 import dev.carlosnobuyuki.bank.domain.auth.PasswordHash;
 import dev.carlosnobuyuki.bank.domain.auth.User;
@@ -21,30 +20,30 @@ public class LoginService {
 
   private final UserRepository users;
   private final PasswordHasher hasher;
-  private final AccessTokenIssuer tokens;
+  private final SessionService sessions;
 
   // Checked when the username is unknown, so that case costs one hash like a wrong password does
   // and the response time does not reveal which usernames exist. Made with the live hasher, so it
   // always has the same parameters as real hashes.
   private final PasswordHash dummyHash;
 
-  public LoginService(UserRepository users, PasswordHasher hasher, AccessTokenIssuer tokens) {
+  public LoginService(UserRepository users, PasswordHasher hasher, SessionService sessions) {
     this.users = users;
     this.hasher = hasher;
-    this.tokens = tokens;
+    this.sessions = sessions;
     this.dummyHash = hasher.hash(randomPassword());
   }
 
   /**
-   * Checks the password and issues an access token.
+   * Checks the password and opens a session (ADR-0016).
    *
    * <p>Not transactional, like registration: the lookup is atomic on its own, and hashing must not
-   * hold a pooled connection (ADR-0013).
+   * hold a pooled connection (ADR-0013). Opening the session is its own transaction afterwards.
    *
    * @throws InvalidCredentialsException if the username is unknown, the password is wrong, or
    *     either could never have been registered
    */
-  public AccessToken login(String username, String password) {
+  public IssuedTokens login(String username, String password) {
     Username name;
     Password secret;
     try {
@@ -60,7 +59,7 @@ public class LoginService {
     if (user.isEmpty() || !matches) {
       throw new InvalidCredentialsException();
     }
-    return tokens.issue(user.get());
+    return sessions.open(user.get(), LoginMethod.PASSWORD);
   }
 
   private static Password randomPassword() {

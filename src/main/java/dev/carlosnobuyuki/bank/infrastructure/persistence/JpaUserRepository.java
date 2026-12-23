@@ -7,6 +7,7 @@ import dev.carlosnobuyuki.bank.domain.auth.Username;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceException;
 import java.util.Optional;
+import java.util.UUID;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,5 +52,11 @@ class JpaUserRepository implements UserRepository {
   @Transactional(readOnly = true)
   public Optional<User> findByUsername(Username username) {
     return users.findByUsername(username.value()).map(UserEntity::toDomain);
+  }
+
+  @Override
+  @Transactional(readOnly = true)
+  public Optional<User> findById(UUID id) {
+    return users.findById(id).map(UserEntity::toDomain);
   }
 }

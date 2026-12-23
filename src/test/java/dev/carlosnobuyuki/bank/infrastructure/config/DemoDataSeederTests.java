@@ -93,7 +93,9 @@ class DemoDataSeederTests {
     void demoUsersLogInWithTheConfiguredPassword() {
       assertThat(DemoDataSeeder.ACCOUNTS)
           .allSatisfy(
-              demo -> assertThat(login.login(demo.username(), DEMO_PASSWORD).value()).isNotBlank());
+              demo ->
+                  assertThat(login.login(demo.username(), DEMO_PASSWORD).accessToken().value())
+                      .isNotBlank());
     }
 
     private void assertSeeded() {

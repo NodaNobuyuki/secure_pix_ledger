@@ -202,6 +202,17 @@ class SecurityApiTests {
             .exchange();
 
     assertThat(result).hasStatus(HttpStatus.OK);
+
+    // An expired access token is exactly what a client has when it refreshes.
+    MvcTestResult refreshed =
+        mvc.post()
+            .uri("/auth/refresh")
+            .header(HttpHeaders.AUTHORIZATION, "Bearer expired-or-garbage")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"refreshToken\":\"" + user.refreshToken().value() + "\"}")
+            .exchange();
+
+    assertThat(refreshed).hasStatus(HttpStatus.OK);
   }
 
   @Test

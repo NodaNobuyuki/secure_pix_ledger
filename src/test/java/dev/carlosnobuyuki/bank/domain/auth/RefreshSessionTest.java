@@ -24,6 +24,15 @@ class RefreshSessionTest {
   }
 
   @Test
+  void aTokenExpiresWithTheIdleTimeoutOrTheSessionWhicheverIsFirst() {
+    Duration idle = Duration.ofMinutes(30);
+
+    assertThat(session.tokenExpiry(LOGIN, idle)).isEqualTo(LOGIN.plus(idle));
+    assertThat(session.tokenExpiry(session.expiresAt().minusSeconds(600), idle))
+        .isEqualTo(session.expiresAt());
+  }
+
+  @Test
   void isNotActiveOnceRevoked() {
     RefreshSession revoked =
         new RefreshSession(

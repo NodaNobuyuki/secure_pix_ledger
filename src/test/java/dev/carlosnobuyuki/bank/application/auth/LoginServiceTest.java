@@ -6,18 +6,17 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import dev.carlosnobuyuki.bank.application.port.AccessToken;
 import dev.carlosnobuyuki.bank.application.port.AccessTokenIssuer;
 import dev.carlosnobuyuki.bank.application.port.PasswordHasher;
-import dev.carlosnobuyuki.bank.application.port.UserRepository;
+import dev.carlosnobuyuki.bank.domain.auth.LoginMethod;
 import dev.carlosnobuyuki.bank.domain.auth.Password;
 import dev.carlosnobuyuki.bank.domain.auth.PasswordHash;
 import dev.carlosnobuyuki.bank.domain.auth.User;
 import dev.carlosnobuyuki.bank.domain.auth.Username;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -25,16 +24,27 @@ class LoginServiceTest {
 
   private static final String PASSWORD = "correct horse battery";
 
-  private final FakeUsers users = new FakeUsers();
+  private final InMemoryUsers users = new InMemoryUsers();
   private final FakeHasher hasher = new FakeHasher();
   private final List<User> issuedFor = new ArrayList<>();
   private final AccessTokenIssuer tokens =
-      user -> {
+      (user, method) -> {
+        assertThat(method).isEqualTo(LoginMethod.PASSWORD);
         issuedFor.add(user);
         return new AccessToken("token-for-" + user.id(), Duration.ofMinutes(10));
       };
 
-  private final LoginService login = new LoginService(users, hasher, tokens);
+  private final InMemoryRefreshSessions stored = new InMemoryRefreshSessions();
+  private final SessionService sessions =
+      new SessionService(
+          stored,
+          users,
+          tokens,
+          Clock.fixed(Instant.parse("2026-10-29T12:00:00Z"), ZoneOffset.UTC),
+          Duration.ofMinutes(30),
+          Duration.ofHours(12));
+
+  private final LoginService login = new LoginService(users, hasher, sessions);
 
   private final User alice =
       User.register(
@@ -44,13 +54,14 @@ class LoginServiceTest {
           Instant.parse("2026-10-29T12:00:00Z"));
 
   @Test
-  void issuesATokenForTheRightPassword() {
+  void opensASessionForTheRightPassword() {
     users.add(alice);
 
-    AccessToken token = login.login("alice", PASSWORD);
+    IssuedTokens tokens = login.login("alice", PASSWORD);
 
-    assertThat(token.value()).isEqualTo("token-for-" + alice.id());
+    assertThat(tokens.accessToken().value()).isEqualTo("token-for-" + alice.id());
     assertThat(issuedFor).containsExactly(alice);
+    assertThat(stored.tokenHashes()).containsExactly(tokens.refreshToken().hash());
   }
 
   @Test
@@ -69,6 +80,7 @@ class LoginServiceTest {
     assertThatThrownBy(() -> login.login("alice", "wrong horse battery"))
         .isInstanceOf(InvalidCredentialsException.class);
     assertThat(issuedFor).isEmpty();
+    assertThat(stored.sessions).isEmpty();
   }
 
   @Test
@@ -87,7 +99,7 @@ class LoginServiceTest {
     // Its parameters then always match real hashes, which is what keeps the timing equal.
     FakeHasher fresh = new FakeHasher();
 
-    new LoginService(users, fresh, tokens);
+    new LoginService(users, fresh, sessions);
 
     assertThat(fresh.hashed).hasSize(1);
   }
@@ -123,28 +135,6 @@ class LoginServiceTest {
       return e.getMessage();
     }
     throw new AssertionError("expected InvalidCredentialsException");
-  }
-
-  private static final class FakeUsers implements UserRepository {
-
-    private final Map<Username, User> byName = new HashMap<>();
-    int lookups;
-
-    @Override
-    public void add(User user) {
-      byName.put(user.username(), user);
-    }
-
-    @Override
-    public boolean existsByUsername(Username username) {
-      return byName.containsKey(username);
-    }
-
-    @Override
-    public Optional<User> findByUsername(Username username) {
-      lookups++;
-      return Optional.ofNullable(byName.get(username));
-    }
   }
 
   // Reversible on purpose: the tests care which hash was compared, not about real hashing.
