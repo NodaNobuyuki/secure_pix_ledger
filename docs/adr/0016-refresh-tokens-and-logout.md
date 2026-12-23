@@ -1,6 +1,6 @@
 # ADR-0016: Rotate opaque refresh tokens, detect reuse, and log out by revoking sessions
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-14
 
 ## Context
@@ -68,7 +68,8 @@ Three facts from the existing design shape this one:
   3. If the update touched no row and the token exists, it was **already used: reuse**. Revoke
      its session (reason `REUSE`), log a `WARN` with the user id and session id (never the
      token), and refuse. The revocation **commits even though the request fails**; a rollback
-     here would silently undo the defense.
+     here would silently undo the defense. The `WARN` is logged only when this call ends the
+     session: a client that retries a used token after logging out is not a theft signal.
   4. Refuse if the token or its session has expired, or the session is revoked.
   5. Issue a new refresh token in the same session, and an access token for the session's user
      with the session's `amr` and the user's current role.

@@ -274,6 +274,6 @@ These are deliberate at this point of Phase 2:
 | [0013](docs/adr/0013-password-storage-and-registration.md) | Hash passwords with Argon2id; log in with usernames, not emails |
 | [0014](docs/adr/0014-jwt-access-tokens.md) | Short-lived RS256 JWT access tokens |
 | [0015](docs/adr/0015-resource-ownership.md) | Accounts belong to users; someone else's resources look like missing ones |
-| [0016](docs/adr/0016-refresh-tokens-and-logout.md) | Rotating opaque refresh tokens with reuse detection; logout revokes sessions (proposed) |
+| [0016](docs/adr/0016-refresh-tokens-and-logout.md) | Rotating opaque refresh tokens with reuse detection; logout revokes sessions |
 
 New decisions start from the [template](docs/adr/0000-template.md).
